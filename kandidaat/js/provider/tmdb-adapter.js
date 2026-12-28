@@ -56,16 +56,22 @@ export function createSyntheticTmdbAdapter({transport,signal,token,locale='nl-NL
  if(typeof transport!=='function'||!signal||typeof signal.addEventListener!=='function'||typeof token!=='string'||!/^synthetic-[A-Za-z0-9_-]{1,100}$/.test(token))throw error('disabled');
  languageCode(locale);regionCode(region);
  const cache=new Map(),inflight=new Map(),jobs=[],controllers=new Set();
- let cacheBytes=0,active=0,starts=[],timer=null,blockedUntil=0,secret=token,closed=false;
+ let cacheBytes=0,active=0,starts=[],timer=null,blockedUntil=0,secret=token,closed=false,expiry=null;
  const check=()=>{if(closed||signal.aborted)throw error('aborted');};
  function clearCache(){
-  cache.clear();cacheBytes=0;inflight.clear();
+  cache.clear();cacheBytes=0;inflight.clear();clearTimeout(expiry);expiry=null;
   if(timer!==null){clearTimeout(timer);timer=null;}
   for(const c of controllers)c.abort();
   for(const job of jobs.splice(0))job.reject(error('aborted'));
  }
  const remove=k=>{const x=cache.get(k);if(x){cacheBytes-=x.bytes;cache.delete(k);}};
  const sweep=()=>{for(const [k,x] of cache)if(x.until<=now()||now()<x.value.fetchedAt)remove(k);};
+ // Expired data must also leave memory when nobody asks for it again.
+ function scheduleExpiry(){
+  clearTimeout(expiry);expiry=null;if(closed||!cache.size)return;
+  expiry=setTimeout(()=>{sweep();scheduleExpiry();},Math.max(1,Math.min(...[...cache.values()].map(x=>x.until))-now()));
+  expiry.unref?.();
+ }
  function close(){
   if(closed)return;closed=true;secret=null;clearCache();
   signal.removeEventListener('abort',close);
@@ -95,7 +101,7 @@ export function createSyntheticTmdbAdapter({transport,signal,token,locale='nl-NL
    sweep();const bytes=new TextEncoder().encode(JSON.stringify(result)).length;
    if(bytes<=MAX_CACHE_BYTES){
     remove(job.key);while(cache.size>=MAX_ENTRIES||cacheBytes+bytes>MAX_CACHE_BYTES)remove(cache.keys().next().value);
-    cache.set(job.key,{value:structuredClone(result),until:now()+job.ttl,bytes});cacheBytes+=bytes;
+    cache.set(job.key,{value:structuredClone(result),until:result.fetchedAt+job.ttl,bytes});cacheBytes+=bytes;scheduleExpiry();
    }
    return result;
   }catch(e){if(closed||signal.aborted)throw error('aborted');if(timedOut)throw error('timeout');if(controller.signal.aborted)throw error('aborted');if(e instanceof ProviderError)throw e;throw error('network');}
@@ -151,7 +157,7 @@ export function createSyntheticTmdbAdapter({transport,signal,token,locale='nl-NL
   },
   async configuration(){return request(endpoint('configuration',{}),normalizeConfiguration);},
   clearCache,close,
-  getStatus(){sweep();return {synthetic:true,closed,cacheEntries:cache.size,cacheBytes,active,queued:jobs.length,quotaBlocked:now()<blockedUntil};}
+  getStatus(){sweep();return {synthetic:true,closed,cacheEntries:cache.size,cacheBytes,active,queued:jobs.length,quotaBlocked:now()<blockedUntil,quotaUntil:blockedUntil};}
  });
  function regionalRequest(url,requestedRegion,type,id){
   // Use region in local key only; the request transport receives the exact URL.

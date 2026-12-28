@@ -6,7 +6,7 @@ import { renderPortability } from './screens/portability.js';
 import { renderHistory } from './screens/history.js';
 import { renderDashboard } from './screens/dashboard.js';
 import { renderAnalysis } from './screens/analysis.js';
-import { renderMetadataPreview } from './screens/metadata-preview.js';
+import { renderTmdbSettings } from './screens/tmdb-settings.js';
 import { renderLibrary,captureLibraryState } from './screens/library.js';
 import { SCHEMA, initialData, migrate, merge, inMergeOrder, getMutationTimestamp } from './data/foundation.js';
 
@@ -44,6 +44,8 @@ export const app = {
   // Core runs this at every opening: a vault that still has another order is
   // rewritten once, before a screen is shown.
   migrate: data => inMergeOrder(migrate(data)),
+  // App-owned settings pages; index.html declares them with data-app-page.
+  renderSettings(page,section,ctx) { if (page === 'tmdb') renderTmdbSettings(section,ctx); },
   render(root,coreContext) {
     const ctx = ordered(coreContext);
     if (ctx.screen === 'library') { renderLibrary(root,ctx); return; }
@@ -65,7 +67,6 @@ export const app = {
     }else if(ctx.screen==='overview'){
       root.replaceChildren(
         ...renderDashboard(ctx.data,openTitle),
-        card('Externe metadata',h('p',{class:'hint'},'TMDB is uitgeschakeld. Actuele streamingbeschikbaarheid is onbekend; je eigen kijkdiensten en kijkmomenten zijn offline beschikbaar.'),renderMetadataPreview(()=>ctx.getExternalRequestSignal())),
         renderPortability(ctx),
         renderCsvPortability(ctx),
         card('Weergave',themeControl())

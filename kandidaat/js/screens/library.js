@@ -3,6 +3,7 @@ import {card,emptyState} from '../core/ui.js';
 import {STATUS_LABELS,listFilms,executeFilmAction,matchingFilms,normalizeTitle,releaseYear,filmFacets,listMedia,mediaFacets} from '../domain/films.js';
 import {executeServiceAction,serviceOptions,serviceLabel} from '../domain/services.js';
 import {executeCommand} from '../domain/mutations.js';
+import {renderTmdbLookup} from './tmdb-lookup.js';
 import {executeSeriesAction,matchingSeries,seriesEpisodes,seriesProjectionIndex,seriesProgress,localDay} from '../domain/series.js';
 const button=(text,fn,cls='btn')=>h('button',{type:'button',class:cls,onClick:fn},text);
 const PAGE_SIZE=40;
@@ -91,7 +92,7 @@ function renderServiceManager(data,ctx,expanded){
   entries.length?entries:h('p',{class:'hint'},'Nog geen kijkdiensten.'));
 }
 const serviceFilterOptions=data=>[['all','Alle kijkdiensten'],['unknown','Dienst onbekend'],...serviceOptions(data,{includeArchived:true})];
-function availabilityNotice(){return h('p',{class:'hint'},'Actuele streamingbeschikbaarheid onbekend. Externe metadata (TMDB) is uitgeschakeld. Kijkdiensten hieronder zijn eigen registraties, geen beschikbaarheidsbewijs.');}
+function availabilityNotice(){return h('p',{class:'hint'},'Kijkdiensten hieronder zijn eigen registraties, geen bewijs van actueel streamingaanbod.');}
 export function renderLibrary(root,ctx){
  // State exists only in the currently rendered screen, never in localStorage.
  const stateNode=captureLibraryState(root),state=stateNode?JSON.parse(stateNode.dataset.libraryState):{},filter=state.filter??{};
@@ -153,7 +154,7 @@ function renderFilmDetail(t,ctx,close){
  const watches=d.watchRecords.filter(r=>r.titleId===t.id).sort((a,b)=>b.createdAt-a.createdAt);
  const content=[button('Detail sluiten',close,'btn btn-ghost'),h('h2',{},t.title),
  h('p',{class:'hint'},[t.originalTitle,releaseYear(t),t.runtimeMinutes?t.runtimeMinutes+' min':null,...(t.genres??[])].filter(Boolean).join(' · ')),
- t.description?h('p',{},t.description):null,availabilityNotice()];
+ t.description?h('p',{},t.description):null,availabilityNotice(),removed?null:renderTmdbLookup(t,ctx)];
  if(conflicts.length){
   content.push(h('p',{role:'alert',class:'form-error'},'Historisch conflict. Los dit eerst op; de weergegeven status is niet gezaghebbend.'));
   for(const c of conflicts.filter(c=>c.kind==='status'))for(const id of c.eventIds){const e=d.events.find(e=>e.id===id);content.push(button('Kies '+STATUS_LABELS[e.kind==='titleAdded'?'backlog':e.payload.status],async()=>{try{await executeCommand(ctx,{type:'resolveStatusConflict',conflictId:c.id,chosenEventId:id});ctx.toast('Conflict opgelost.','ok');}catch(e){ctx.toast(e.message,'error');}}));}
@@ -257,7 +258,7 @@ function renderSeriesDetail(t,ctx,close){
  const next=episodes.find(e=>e.id===p.nextEpisodeId);
  const epLabel=e=>e?(e.special?'Special ':'S'+e.seasonNumber+' · ')+(e.special?'':'A')+e.number+(e.label?' · '+e.label:''):'Onbekende aflevering';
  const parts=[button('Detail sluiten',close,'btn btn-ghost'),h('h2',{},t.title),h('p',{class:'hint'},'Kijkronde '+(p.cycleNumber??'nog niet gestart')),
-  availabilityNotice(),h('p',{id:'series-progress',role:'status'},p.conflict?'Voortgang onzeker – historisch conflict':p.watchedKnown+' van '+p.knownAired+' bekende verschenen reguliere afleveringen bekeken'),
+  availabilityNotice(),t.removedAt===null?renderTmdbLookup(t,ctx):null,h('p',{id:'series-progress',role:'status'},p.conflict?'Voortgang onzeker – historisch conflict':p.watchedKnown+' van '+p.knownAired+' bekende verschenen reguliere afleveringen bekeken'),
   p.percent!==null?h('label',{class:'field'},h('span',{},'Bevestigde voortgang: '+Math.round(p.percent*10)/10+'%'),h('progress',{value:p.percent,max:100,'aria-label':'Bevestigde voortgang'})):null,
   h('p',{class:'hint'},(p.catalogComplete?'Catalogus bevestigd op '+p.confirmedDay:'Catalogusvolledigheid onbekend')+' · '+p.unknownRelease+' onbekende verschijningsdatum · '+p.future+' toekomstig · '+p.specials+' specials'),
   h('p',{id:'series-next'},p.conflict?'Volgende aflevering onzeker':next?'Volgende bekende aflevering: '+epLabel(next):p.catalogComplete?(p.upToDate?'Alle verschenen reguliere afleveringen bekeken.':'Geen bekende verschenen reguliere aflevering.'):'Geen bekende verschenen reguliere aflevering meer open. Volledigheid onbekend.')];

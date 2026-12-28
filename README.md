@@ -4,7 +4,7 @@ Alleen voor tests met verzonnen gegevens. Geen release en geen ingebruikname. De
 
 | Map | Versie | Commit |
 | --- | --- | --- |
-| kandidaat | 0.41.2 | 9fbf89e60edd06fa6453f8d251ae1c0036f043f4 |
+| kandidaat | 0.42.0 | dc64efea78418e949a9dcca608b824c671d11930 |
 | update | 0.40.0 | 97fe55919478af79b3522fe216b93e9585f3116c |
 
 Beide mappen delen hun opslag en passkeys, omdat ze onder hetzelfde webadres staan. Gebruik er één tegelijk en wis de testkluis voordat je naar de andere map gaat.

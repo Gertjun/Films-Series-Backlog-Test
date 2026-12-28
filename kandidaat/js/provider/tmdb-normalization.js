@@ -1,7 +1,7 @@
 // Pure provider-only projections. Never write these into the personal vault.
 import {isDay} from '../data/schema.js';
-export const TMDB_NOTICE='This product uses the TMDB API but is not endorsed or certified by TMDB.';
-export const WATCH_ATTRIBUTION='Streaminginformatie: JustWatch via TMDB.';
+export const TMDB_NOTICE='This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.';
+export const WATCH_ATTRIBUTION='Bron: JustWatch, via TMDB';
 export const API_ORIGIN='https://api.themoviedb.org';
 export const IMAGE_BASE='https://image.tmdb.org/t/p/';
 export class ProviderError extends Error {

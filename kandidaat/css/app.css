@@ -34,14 +34,16 @@
 
 .series-season {border-top:1px solid var(--border);padding-top:12px;overflow-wrap:anywhere;}
 
-/* Read-only synthetic preview; native form controls and theme tokens. */
-.metadata-preview,.metadata-preview-controls,.metadata-preview-result {min-width:0;overflow-wrap:anywhere;}
-.metadata-preview-controls {border:0;padding:0;margin:0;min-inline-size:0;}
-.metadata-preview-result {border-top:1px solid var(--border);padding:10px 0;}
-.metadata-preview-poster {display:flex;align-items:center;gap:12px;padding:12px;background:var(--surface-2);border-radius:8px;}
-.metadata-preview-poster span:first-child {font-size:2rem;}
-.metadata-preview button {white-space:normal;max-width:100%;}
-.metadata-preview ul {padding-inline-start:24px;}
+/* Provider data stands apart from personal data: own marker, never mixed. */
+.tmdb-lookup {border-left:3px solid var(--accent);padding-left:12px;min-width:0;overflow-wrap:anywhere;}
+.tmdb-lookup > summary {font-weight:600;}
+.tmdb-lookup > .stack {padding-bottom:8px;}
+.tmdb-result {border-top:1px solid var(--border);padding-top:10px;}
+.tmdb-facts {display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0;}
+.tmdb-facts dt {color:var(--muted);}
+.tmdb-facts dd {margin:0;}
+.tmdb-lookup ul {margin:0;padding-inline-start:20px;}
+.tmdb-lookup :is(h3,h4):focus {outline:none;}
 
 /* Phase 6: local accessible charts and matching tabular data. */
 .analysis-table-wrap{max-width:100%;overflow-x:auto;min-width:0;}

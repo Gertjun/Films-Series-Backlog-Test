@@ -2,7 +2,8 @@
 // provider credentials, personal title reads or durable storage. IDs are fixtures.
 import {createSyntheticTmdbAdapter,LIVE_PROVIDER_ENABLED} from './tmdb-adapter.js';
 import {API_ORIGIN,IMAGE_BASE,ProviderError} from './tmdb-normalization.js';
-const token='synthetic-metadata-preview';
+export const FIXTURE_TOKEN='synthetic-metadata-preview';
+const token=FIXTURE_TOKEN;
 const movie={id:910001,title:'Voorbeeldfilm Aurora',original_title:'Aurora fixture',release_date:'2021-03-01',poster_path:'/fictional-aurora.png',overview:'Een verzonnen verhaal over een onderzoeksreis.',runtime:94,genres:[{name:'Avontuur'}],production_countries:[{iso_3166_1:'NL'}],original_language:'nl',credits:{cast:[{name:'Voorbeeldacteur A'}],crew:[{name:'Voorbeeldregisseur B',job:'Director'}]}};
 const other={id:910002,title:'Voorbeeldfilm Aurora',release_date:'2019-01-01',poster_path:null,overview:null,runtime:null};
 const episodes=[{id:920101,season_number:1,episode_number:1,name:'Voorbeeldaflevering Een',air_date:'2022-01-01',runtime:42,overview:'Een verzonnen begin.'},{id:920102,season_number:1,episode_number:2,name:'Voorbeeldaflevering Twee',air_date:null,runtime:null}];
@@ -24,6 +25,8 @@ export async function previewTransport(url,init){
   const isMovie=p.endsWith('/movie'),query=text(q.get('query')),year=q.get(isMovie?'primary_release_year':'first_air_date_year');
   if(q.get('page')!=='1'||q.get('language')!=='nl-NL'||q.get('include_adult')!=='false'||!query)return json({},400);
   if(query==='storing')return json({fixture:'failure'},503);
+  if(query==='geweigerd')return json({fixture:'refused'},401);
+  if(query==='limiet')return new Response('{}',{status:429,headers:{'Content-Type':'application/json','Retry-After':'30'}});
   const rows=(isMovie?[movie,other]:[series]).filter(x=>text(x.title??x.name).includes(query)&&(!year||(x.release_date??x.first_air_date).startsWith(year+'-')));
   return json({page:1,total_pages:rows.length?1:0,results:rows});
  }
