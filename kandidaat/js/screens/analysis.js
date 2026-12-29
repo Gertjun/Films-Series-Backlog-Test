@@ -9,6 +9,8 @@ const fmt=n=>n.toLocaleString('nl-NL');
 const minutes=n=>fmt(n)+' min';
 const value=(n,unit=fmt)=>n===null?'Onbekend':unit(n);
 const stat=(label,n,hint)=>h('section',{class:'card card-pad media-summary'},h('h3',{class:'card-title'},label),h('p',{class:'media-summary-value'},n),h('p',{class:'hint'},hint));
+// A table that opens on request; the charts and totals stay in view.
+const fold=(title,...body)=>h('details',{class:'detail-row',dataset:{figures:title}},h('summary',{},h('h3',{},title)),h('div',{class:'stack'},body));
 function table(headers,rows){
  return h('div',{class:'analysis-table-wrap',role:'region',tabindex:'0','aria-label':'Gegevenstabel, horizontaal verschuifbaar'},h('table',{class:'analysis-table'},h('thead',{},h('tr',{},headers.map(x=>h('th',{scope:'col'},x)))),h('tbody',{},rows.map(r=>h('tr',{},r.map((v,i)=>h(i?'td':'th',i?{}:{scope:'row'},v)))))));
 }
@@ -56,18 +58,18 @@ function safeChart(title,draw,ctx){
  return chart.element;
 }
 function breakdown(title,group,note){
- return card(title,h('p',{class:'hint'},note),group.length?table(['Groep','Kijkmomenten','Werkelijk','Geschat','Duur onbekend'],group.map(g=>[g.label,fmt(g.watchCount),g.actualCount?minutes(g.actualMinutes):'—',g.estimatedCount?minutes(g.estimatedMinutes):'—',fmt(g.unknownDurationCount)])):emptyState('Geen geregistreerde kijkmomenten','Geen toewijsbare observaties in deze periode.'));
+ return fold(title,h('p',{class:'hint'},note),group.length?table(['Groep','Kijkmomenten','Werkelijk','Geschat','Duur onbekend'],group.map(g=>[g.label,fmt(g.watchCount),g.actualCount?minutes(g.actualMinutes):'—',g.estimatedCount?minutes(g.estimatedMinutes):'—',fmt(g.unknownDurationCount)])):emptyState('Geen geregistreerde kijkmomenten','Geen toewijsbare observaties in deze periode.'));
 }
 function ratingsCard(title,r,note){
- return card(title,h('p',{class:'hint'},note),h('p',{},fmt(r.ratedCount)+' beoordeeld · '+fmt(r.unratedCount)+' onbeoordeeld · Gemiddeld: '+(r.average===null?'Onbekend':r.average.toLocaleString('nl-NL',{maximumFractionDigits:2}))),table(['Score','Aantal'],r.distribution.filter(x=>x.count).map(x=>[fmt(x.score),fmt(x.count)])));
+ return fold(title,h('p',{class:'hint'},note),h('p',{},fmt(r.ratedCount)+' beoordeeld · '+fmt(r.unratedCount)+' onbeoordeeld · Gemiddeld: '+(r.average===null?'Onbekend':r.average.toLocaleString('nl-NL',{maximumFractionDigits:2}))),table(['Score','Aantal'],r.distribution.filter(x=>x.count).map(x=>[fmt(x.score),fmt(x.count)])));
 }
 function comparisonCard(comparison){
- if(!comparison)return card('Jaarvergelijking',h('p',{class:'hint'},'Geen vergelijkbaar voorafgaand kalenderjaar.'));
+ if(!comparison)return fold('Jaarvergelijking',h('p',{class:'hint'},'Geen vergelijkbaar voorafgaand kalenderjaar.'));
  const a=comparison.current,b=comparison.previous,ta=a.totals,tb=b.totals;
- if(!ta||!tb)return card('Jaarvergelijking',h('p',{},'Onbekend'));
+ if(!ta||!tb)return fold('Jaarvergelijking',h('p',{},'Onbekend'));
  const duration=(t,k)=>t[k+'Count']?minutes(t[k+'Minutes']):'—';
  const delta=(x,y)=>x===null||y===null?'Onbekend':(x-y>0?'+':'')+fmt(x-y);
- return card('Jaarvergelijking',h('p',{class:'hint'},'Gelijke kalenderperiode (schrikkeldag zo nodig 28 februari). Verschillen betreffen uitsluitend geregistreerde observaties, geen volledige kijkdekking. Onbekende duur wordt niet als nul vergeleken.'),h('p',{id:'analysis-comparison-period'},a.from+' t/m '+a.to+' tegenover '+b.from+' t/m '+b.to),
+ return fold('Jaarvergelijking',h('p',{class:'hint'},'Gelijke kalenderperiode (schrikkeldag zo nodig 28 februari). Verschillen betreffen uitsluitend geregistreerde observaties, geen volledige kijkdekking. Onbekende duur wordt niet als nul vergeleken.'),h('p',{id:'analysis-comparison-period'},a.from+' t/m '+a.to+' tegenover '+b.from+' t/m '+b.to),
   table(['Kenmerk','Gekozen jaar','Vorig jaar','Verschil'],[
    ['Filmregistraties',fmt(ta.filmWatches),fmt(tb.filmWatches),delta(ta.filmWatches,tb.filmWatches)],
    ['Afleveringsregistraties',fmt(ta.episodeWatches),fmt(tb.episodeWatches),delta(ta.episodeWatches,tb.episodeWatches)],
@@ -85,15 +87,15 @@ function content(report,ctx){
   h('p',{class:'hint',id:'analysis-coverage'},'Periode '+report.from+' t/m '+report.to+' · '+report.zone+'. Kijkcijfers zijn uitsluitend geregistreerde, gecorrigeerde observaties; geen garantie op volledige kijkhistorie. * Lopende maand: stand op meetmoment.'),
   t.watchCount===0?emptyState('Nog geen analysegegevens','Geen toewijsbare kijkmomenten in deze periode. Historische standen kunnen wel beschikbaar zijn.'):null,
   h('div',{class:'media-summary-grid'},stat('Filmregistraties',fmt(t.filmWatches),'Herhaalde kijkbeurten tellen afzonderlijk'),stat('Afleveringsregistraties',fmt(t.episodeWatches),'Geen unieke afleveringtelling'),stat('Werkelijke kijktijd',t.actualCount?minutes(t.actualMinutes):'—',fmt(t.actualCount)+' met werkelijke duur'),stat('Geschatte kijktijd',t.estimatedCount?minutes(t.estimatedMinutes):'—',fmt(t.estimatedCount)+' met geschatte duur')),
-  card('Dekking kijkregistraties',h('p',{id:'analysis-known-duration'},fmt(known)+' van '+fmt(t.watchCount)+' toegewezen kijkmomenten met bekende duur.'),h('p',{},fmt(t.unknownDurationCount)+' in periode met onbekende duur; '+fmt(t.excludedConflictCount)+' betwiste registraties in periode uitgesloten.'),h('p',{class:'hint'},fmt(t.unknownDateCount)+' zonder datum en '+fmt(t.ambiguousDateCount)+' met afwijkende dagtijdzone in de gehele kluis. Niet toegewezen aan een jaar.')),
+  fold('Dekking kijkregistraties',h('p',{id:'analysis-known-duration'},fmt(known)+' van '+fmt(t.watchCount)+' toegewezen kijkmomenten met bekende duur.'),h('p',{},fmt(t.unknownDurationCount)+' in periode met onbekende duur; '+fmt(t.excludedConflictCount)+' betwiste registraties in periode uitgesloten.'),h('p',{class:'hint'},fmt(t.unknownDateCount)+' zonder datum en '+fmt(t.ambiguousDateCount)+' met afwijkende dagtijdzone in de gehele kluis. Niet toegewezen aan een jaar.')),
   safeChart('Backlog in de tijd',()=>h('div',{class:'stack'},h('p',{class:'hint'},'Films (cirkel) en series (vierkant), alleen status Backlog. ? = onbekend; lijn ontbreekt ook bij onbewezen tussentijdse stroom.'),backlogPlot(report)),ctx),
-  card('Historische standen',h('p',{class:'hint'},'Maandeinde in gekozen tijdzone op basis van registratietijd, niet kijkdatum. Actieve titels per UUID; onbekende standen zijn geen nul. Totaal omvat alle niet-verwijderde statussen.'),table(['Maand','Films backlog','Series backlog','Bezig','Totaal','Dekking'],backlog)),
-  card('Bruto instroom en uitstroom',h('p',{class:'hint'},'Iedere bewezen overgang naar of uit Backlog telt, ook bij herhaalde overgangen. Geen stroomcijfers zonder bekende begin- en eindstand en doorlopende historie.'),table(['Maand','Films in','Films uit','Series in','Series uit','Dekking'],report.months.map(m=>{const f=m.flow;return [monthLabel(m),f.byType?fmt(f.byType.movie.inflow):'Onbekend',f.byType?fmt(f.byType.movie.outflow):'Onbekend',f.byType?fmt(f.byType.series.inflow):'Onbekend',f.byType?fmt(f.byType.series.outflow):'Onbekend',f.coverage==='known'?'Geregistreerde stroom':reason[f.reason]??'Onbekend'];}))),
-  card('Backlogleeftijd',h('p',{class:'hint'},'Aantal verstreken hele dagen (24 uur) sinds de laatste bewezen instroom, op laatste meetmoment van het gekozen jaar. Huidige titelnamen; onbekende start na een historiegat blijft onbekend.'),report.backlogAge.rows===null?h('p',{},reason[report.backlogAge.reason]??'Onbekend'):report.backlogAge.rows.length?table(['Titel','Type','Dagen'],report.backlogAge.rows.map(r=>[r.label,r.type==='movie'?'Film':'Serie',value(r.days)])):emptyState('Geen titels in backlog','Bekende stand op het meetmoment.')),
+  fold('Historische standen',h('p',{class:'hint'},'Maandeinde in gekozen tijdzone op basis van registratietijd, niet kijkdatum. Actieve titels per UUID; onbekende standen zijn geen nul. Totaal omvat alle niet-verwijderde statussen.'),table(['Maand','Films backlog','Series backlog','Bezig','Totaal','Dekking'],backlog)),
+  fold('Bruto instroom en uitstroom',h('p',{class:'hint'},'Iedere bewezen overgang naar of uit Backlog telt, ook bij herhaalde overgangen. Geen stroomcijfers zonder bekende begin- en eindstand en doorlopende historie.'),table(['Maand','Films in','Films uit','Series in','Series uit','Dekking'],report.months.map(m=>{const f=m.flow;return [monthLabel(m),f.byType?fmt(f.byType.movie.inflow):'Onbekend',f.byType?fmt(f.byType.movie.outflow):'Onbekend',f.byType?fmt(f.byType.series.inflow):'Onbekend',f.byType?fmt(f.byType.series.outflow):'Onbekend',f.coverage==='known'?'Geregistreerde stroom':reason[f.reason]??'Onbekend'];}))),
+  fold('Backlogleeftijd',h('p',{class:'hint'},'Aantal verstreken hele dagen (24 uur) sinds de laatste bewezen instroom, op laatste meetmoment van het gekozen jaar. Huidige titelnamen; onbekende start na een historiegat blijft onbekend.'),report.backlogAge.rows===null?h('p',{},reason[report.backlogAge.reason]??'Onbekend'):report.backlogAge.rows.length?table(['Titel','Type','Dagen'],report.backlogAge.rows.map(r=>[r.label,r.type==='movie'?'Film':'Serie',value(r.days)])):emptyState('Geen titels in backlog','Bekende stand op het meetmoment.')),
   safeChart('Kijktijd per maand',()=>h('div',{class:'stack'},h('p',{class:'hint'},'Volle balk = werkelijk; gearceerd = geschat. — = geen bekende duur. Niet geregistreerde tijd is onbekend.'),viewingPlot(report)),ctx),
-  card('Kijkmomenten per maand',table(['Maand','Films','Afleveringen','Werkelijk','Geschat','Duur onbekend'],report.months.map(m=>{const v=m.viewing;return [monthLabel(m),fmt(v.filmWatches),fmt(v.episodeWatches),v.actualCount?minutes(v.actualMinutes):'—',v.estimatedCount?minutes(v.estimatedMinutes):'—',fmt(v.unknownDurationCount)];}))),
+  fold('Kijkmomenten per maand',table(['Maand','Films','Afleveringen','Werkelijk','Geschat','Duur onbekend'],report.months.map(m=>{const v=m.viewing;return [monthLabel(m),fmt(v.filmWatches),fmt(v.episodeWatches),v.actualCount?minutes(v.actualMinutes):'—',v.estimatedCount?minutes(v.estimatedMinutes):'—',fmt(v.unknownDurationCount)];}))),
   comparisonCard(report.comparison),
-  card('Kijkgedrag',h('p',{class:'hint'},'Unieke kalenderdagen, titels, afleverings-ID’s en kijkrondes met toegewezen observaties. Herhaalde kijkmomenten blijven afzonderlijke registraties.'),h('p',{id:'analysis-behavior'},fmt(report.behavior.viewingDays)+' kijkdagen · '+fmt(report.behavior.distinctTitles)+' unieke titels · '+fmt(report.behavior.distinctEpisodes)+' unieke afleveringen · '+fmt(report.behavior.distinctCycles)+' kijkrondes'),table(['Weekdag','Registraties','Werkelijk','Geschat'],report.behavior.weekdays.map((d,i)=>[['Maandag','Dinsdag','Woensdag','Donderdag','Vrijdag','Zaterdag','Zondag'][i],fmt(d.watchCount),d.actualCount?minutes(d.actualMinutes):'—',d.estimatedCount?minutes(d.estimatedMinutes):'—']))),
+  fold('Kijkgedrag',h('p',{class:'hint'},'Unieke kalenderdagen, titels, afleverings-ID’s en kijkrondes met toegewezen observaties. Herhaalde kijkmomenten blijven afzonderlijke registraties.'),h('p',{id:'analysis-behavior'},fmt(report.behavior.viewingDays)+' kijkdagen · '+fmt(report.behavior.distinctTitles)+' unieke titels · '+fmt(report.behavior.distinctEpisodes)+' unieke afleveringen · '+fmt(report.behavior.distinctCycles)+' kijkrondes'),table(['Weekdag','Registraties','Werkelijk','Geschat'],report.behavior.weekdays.map((d,i)=>[['Maandag','Dinsdag','Woensdag','Donderdag','Vrijdag','Zaterdag','Zondag'][i],fmt(d.watchCount),d.actualCount?minutes(d.actualMinutes):'—',d.estimatedCount?minutes(d.estimatedMinutes):'—']))),
   breakdown('Werkelijk gebruikte kijkdiensten',report.groups.services,'Handmatig geregistreerde dienst, inclusief archief en onbekend; geen actuele beschikbaarheid.'),
   breakdown('Genres',report.groups.genres,'Huidige handmatige genre-indeling van bekeken titels. Meerdere genres per titel: aantallen zijn niet optelbaar. Geen historische genreclaim.'),
   breakdown('Series',report.groups.series,'Afleveringsregistraties, inclusief herhaalde kijkmomenten.'),
@@ -103,17 +105,19 @@ function content(report,ctx){
   ratingsCard('Huidige kijkrondebeoordelingen',report.roundRatings,'Actuele rondescores van niet-verwijderde titels, per stabiele kijkronde. Onbeoordeeld is niet nul.')
  ];
 }
-export function renderAnalysis(root,ctx){
+export function renderAnalysis(root,ctx,year){
  const now=new Date().toISOString(),currentYear=Number(analysisDay(Date.parse(now),zone).slice(0,4));
  const previous=root.querySelector('#analysis-year')?.value;
- const input=h('input',{id:'analysis-year',type:'number',min:1,max:currentYear,required:true,step:1,value:previous??currentYear});
+ const input=h('input',{id:'analysis-year',type:'number',min:1,max:currentYear,required:true,step:1,value:previous??year??currentYear});
  const result=h('div',{id:'analysis-results',class:'stack'}),error=h('p',{role:'alert',class:'form-error',hidden:true});
  function render(){
   error.hidden=true;
-  try{const report=analyzeYear(ctx.data,{year:Number(input.value),zone,asOf:now});result.replaceChildren(...content(report,ctx).filter(Boolean));}
+  const opened=[...root.querySelectorAll('[data-figures][open]')].map(el=>el.dataset.figures);
+  try{const report=analyzeYear(ctx.data,{year:Number(input.value),zone,asOf:now});result.replaceChildren(...content(report,ctx).filter(Boolean));
+   for(const el of result.querySelectorAll('[data-figures]'))el.open=opened.includes(el.dataset.figures);}
   catch{result.replaceChildren();error.textContent='Analyse niet beschikbaar voor dit jaar. Controleer de invoer.';error.hidden=false;}
  }
  const form=h('form',{id:'analysis-controls',class:'stack'},h('label',{class:'field'},h('span',{},'Analysejaar'),input),h('p',{class:'hint'},'Tijdzone: '+zone+' · Jaarselectie wordt niet opgeslagen.'),h('button',{type:'submit',class:'btn btn-primary'},'Toon analyse'),error);
  form.addEventListener('submit',e=>{e.preventDefault();render();});
- root.replaceChildren(card('Analyse',form),result);render();
+ render();root.replaceChildren(card('Alle cijfers',form),result);
 }

@@ -3,7 +3,7 @@
 // BIJ ELKE RELEASE: VERSION ophogen (gelijk aan js/config.js).
 // NIEUW BESTAND?    Toevoegen aan PRECACHE.
 
-const VERSION = '0.44.0';
+const VERSION = '0.46.0';
 
 // De cache-naam bevat het pad van de app, zodat meerdere apps onder
 // <gebruiker>.github.io elkaars cache niet opruimen.
@@ -45,6 +45,8 @@ const PRECACHE = [
   './js/screens/tmdb-credit.js',
   './js/screens/poster.js',
   './js/screens/library.js',
+  './js/screens/detail.js',
+  './js/screens/forms.js',
   './js/data/reconciliation.js',
   './js/history/causality.js',
   './js/history/audit-causal-index.js',

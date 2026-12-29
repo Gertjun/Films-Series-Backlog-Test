@@ -134,6 +134,11 @@ export function applyFilmAction(snapshot,action,{now=Date.now()}={}){
   film(c?.aggregateId);
   entityId=run({type:'resolveDuplicateWatch',conflictId:c.id,action:action.action,...(action.action==='keepOne'?{chosenEventId:action.chosenEventId}:{})});break;
  }
+ // Take back a viewing just recorded, together with the status it replaced.
+ case 'undoMovieWatch':{
+  const r=data.watchRecords.find(r=>r.id===action.recordId),t=film(r?.titleId);entityId=run({type:'voidWatch',recordId:r.id});
+  if(t.status==='watched'&&action.previousStatus!==t.status)run({type:'setStatus',titleId:t.id,status:action.previousStatus});break;
+ }
  case 'voidMovieWatch':{const r=data.watchRecords.find(r=>r.id===action.recordId);film(r?.titleId);entityId=run({type:'voidWatch',recordId:r.id});break;}
  default:throw Error('Onbekende filmactie.');
  }
