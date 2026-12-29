@@ -1,11 +1,14 @@
-// D17: synthetic-only adapter. No default fetch, credentials, CSP change,
-// device storage or runtime activation. A real transport requires a later gate.
+// D17: client for the TMDB API with the personal read token of the user.
+// Memory only: no device storage, no cookies, no automatic retries. The caller
+// passes the transport, so that tests never reach the real service.
 import {API_ORIGIN,ProviderError,mediaPath,providerId,regionCode,languageCode,seasonNumber,episodeNumber,normalizeSearch,normalizeDetails,normalizeSeason,normalizeEpisode,normalizeAvailability,normalizeConfiguration} from './tmdb-normalization.js';
-export const LIVE_PROVIDER_ENABLED=false;
 const MAX_BODY=2*1024*1024,MAX_ENTRIES=32,MAX_CACHE_BYTES=512*1024,MAX_QUEUE=32;
-const MAX_STARTS=2,WINDOW_MS=1000,MAX_ACTIVE=2,TIMEOUT_MS=10000;
+// TMDB allows about 40 requests per second; stay well below that.
+const MAX_STARTS=10,WINDOW_MS=1000,MAX_ACTIVE=4,TIMEOUT_MS=10000;
 const METADATA_TTL=15*60*1000,AVAILABILITY_TTL=5*60*1000; // memory only, no licensed persistence
 const error=code=>new ProviderError(code);
+// The API Read Access Token has three parts, the older API key has not.
+export const isReadToken=x=>typeof x==='string'&&x.length<=2048&&/^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/.test(x);
 function endpoint(path,params){
  const u=new URL('/3/'+path,API_ORIGIN);
  for(const [k,v] of Object.entries(params))if(v!==null&&v!==undefined)u.searchParams.set(k,String(v));
@@ -52,8 +55,8 @@ async function boundedBody(response,signal){
  }catch(e){if(e instanceof ProviderError)throw e;throw error('invalid');}
  finally{signal.removeEventListener('abort',cancel);if(!done)cancel();try{reader.releaseLock();}catch{}}
 }
-export function createSyntheticTmdbAdapter({transport,signal,token,locale='nl-NL',region='NL',now=Date.now,online=()=>true}={}){
- if(typeof transport!=='function'||!signal||typeof signal.addEventListener!=='function'||typeof token!=='string'||!/^synthetic-[A-Za-z0-9_-]{1,100}$/.test(token))throw error('disabled');
+export function createTmdbAdapter({transport,signal,token,locale='nl-NL',region='NL',now=Date.now,online=()=>true}={}){
+ if(typeof transport!=='function'||!signal||typeof signal.addEventListener!=='function'||!isReadToken(token))throw error('disabled');
  languageCode(locale);regionCode(region);
  const cache=new Map(),inflight=new Map(),jobs=[],controllers=new Set();
  let cacheBytes=0,active=0,starts=[],timer=null,blockedUntil=0,secret=token,closed=false,expiry=null;
@@ -95,7 +98,7 @@ export function createSyntheticTmdbAdapter({transport,signal,token,locale='nl-NL
     const body=await boundedBody(response,controller.signal);check();if(controller.signal.aborted)throw error('aborted');
     let raw;try{raw=JSON.parse(body);}catch{throw error('invalid');}
     const value=job.normalize(raw),fetchedAt=now();
-    return {value,source:'tmdb',fetchedAt,locale,region:job.region,synthetic:true};
+    return {value,source:'tmdb',fetchedAt,locale,region:job.region};
    });
    check();if(controller.signal.aborted)throw error('aborted');
    sweep();const bytes=new TextEncoder().encode(JSON.stringify(result)).length;
@@ -157,7 +160,7 @@ export function createSyntheticTmdbAdapter({transport,signal,token,locale='nl-NL
   },
   async configuration(){return request(endpoint('configuration',{}),normalizeConfiguration);},
   clearCache,close,
-  getStatus(){sweep();return {synthetic:true,closed,cacheEntries:cache.size,cacheBytes,active,queued:jobs.length,quotaBlocked:now()<blockedUntil,quotaUntil:blockedUntil};}
+  getStatus(){sweep();return {closed,cacheEntries:cache.size,cacheBytes,active,queued:jobs.length,quotaBlocked:now()<blockedUntil,quotaUntil:blockedUntil};}
  });
  function regionalRequest(url,requestedRegion,type,id){
   // Use region in local key only; the request transport receives the exact URL.

@@ -26,13 +26,17 @@ export function normalizeTitleResult(type,row){
  mediaPath(type);if(!obj(row))invalid();
  const title=text(type==='movie'?row.title:row.name);if(!title)invalid();
  const releaseDay=day(type==='movie'?row.release_date:row.first_air_date);
- return {provider:'tmdb',mediaType:type,providerId:providerId(row.id),title,originalTitle:text(type==='movie'?row.original_title:row.original_name),releaseDay,releaseYear:releaseDay?Number(releaseDay.slice(0,4)):null,posterPath:posterPath(row.poster_path),description:text(row.overview,10000)};
+ return {provider:'tmdb',mediaType:type,providerId:providerId(row.id),title,originalTitle:text(type==='movie'?row.original_title:row.original_name),releaseDay,releaseYear:releaseDay?Number(releaseDay.slice(0,4)):null,posterPath:posterPath(row.poster_path),description:text(row.overview,10000),voteCount:integer(row.vote_count)?row.vote_count:0};
 }
 export function normalizeSearch(type,raw,page){
  if(!obj(raw)||!Array.isArray(raw.results)||raw.results.length>100||raw.page!==page||!integer(raw.total_pages,0,1000000))invalid();
- const results=raw.results.map(x=>normalizeTitleResult(type,x));
+ const results=usable(raw.results,x=>normalizeTitleResult(type,x));
  if(new Set(results.map(x=>x.providerId)).size!==results.length)invalid();
  return {page,totalPages:raw.total_pages,results};
+}
+// One odd row must not hide the other results.
+function usable(rows,normalize){
+ return rows.flatMap(x=>{try{return [normalize(x)];}catch(e){if(e instanceof ProviderError)return [];throw e;}});
 }
 export function normalizeDetails(type,id,raw){
  const x=normalizeTitleResult(type,raw);if(x.providerId!==id)invalid();
@@ -54,7 +58,7 @@ export function normalizeEpisode(raw,season,number=null){
 }
 export function normalizeSeason(raw,number){
  if(!obj(raw)||raw.season_number!==number||!Array.isArray(raw.episodes)||raw.episodes.length>10000)invalid();
- const episodes=raw.episodes.map(e=>normalizeEpisode(e,number));
+ const episodes=usable(raw.episodes,e=>normalizeEpisode(e,number));
  if(new Set(episodes.map(e=>e.number)).size!==episodes.length||new Set(episodes.map(e=>e.providerId)).size!==episodes.length)invalid();
  return {providerId:providerId(raw.id),number,label:text(raw.name),releaseDay:day(raw.air_date),special:number===0,episodes,completeness:'unverified'};
 }
@@ -106,4 +110,16 @@ export function matchCandidates(personal,results){
   const yearConflict=year!==null&&x.releaseYear!==null&&year!==x.releaseYear;
   return {candidate:x,reason:idMatch?'providerIdentity':known!==null?'differentProviderIdentity':nameMatch&&yearMatch?'titleAndYear':nameMatch&&!yearConflict?'titleOnly':'review',requiresConfirmation:true,yearConflict};
  }).sort((a,b)=>['providerIdentity','titleAndYear','titleOnly','review','differentProviderIdentity'].indexOf(a.reason)-['providerIdentity','titleAndYear','titleOnly','review','differentProviderIdentity'].indexOf(b.reason)||a.candidate.providerId-b.candidate.providerId);
+}
+// The one result that surely is this title, or null. Without a stored link a
+// doubtful match must not lead to the picture of another film. Of several films
+// with the same name only one that is far better known than the rest is sure.
+// Without a year even a single one must be known: a namesake says too little.
+export function certainMatch(personal,results){
+ const found=matchCandidates(personal,results);
+ const known=found.find(x=>x.reason==='providerIdentity');if(known)return known.candidate;
+ const year=personal.releaseYear??(isDay(personal.releaseDay)?Number(personal.releaseDay.slice(0,4)):null);
+ const sure=found.filter(x=>x.reason===(year===null?'titleOnly':'titleAndYear')).map(x=>x.candidate).sort((a,b)=>b.voteCount-a.voteCount);
+ if(sure.length===1&&year!==null)return sure[0];
+ return sure.length&&sure[0].voteCount>=100&&sure[0].voteCount>=20*(sure[1]?.voteCount??0)?sure[0]:null;
 }

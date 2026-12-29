@@ -1,5 +1,5 @@
 import { h } from './core/dom.js';
-import { card, emptyState } from './core/ui.js';
+import { card } from './core/ui.js';
 import { APP } from './config.js';
 import { renderCsvPortability } from './screens/csv-portability.js';
 import { renderPortability } from './screens/portability.js';
@@ -7,7 +7,9 @@ import { renderHistory } from './screens/history.js';
 import { renderDashboard } from './screens/dashboard.js';
 import { renderAnalysis } from './screens/analysis.js';
 import { renderTmdbSettings } from './screens/tmdb-settings.js';
-import { renderLibrary,captureLibraryState } from './screens/library.js';
+import { attachPosters } from './screens/poster.js';
+import { renderLibrary,captureLibraryState,prepareLibrary } from './screens/library.js';
+import { countWrite, quietData } from './data/quiet-read.js';
 import { SCHEMA, initialData, migrate, merge, inMergeOrder, getMutationTimestamp } from './data/foundation.js';
 
 const themes = [['','Systeem'],['light','Licht'],['dark','Donker'],['black','Zwart'],['navy','Nachtblauw'],['soft','Zacht'],['contrast','Hoog contrast']];
@@ -28,17 +30,33 @@ function themeControl() {
   return h('label',{class:'field'},h('span',{},'Thema'),select);
 }
 
+// Open or closed, and which part: choices about the view only, never private data.
+let toolsOpen = false, lookback = 'history';
+function dataTools(ctx) {
+  const details = h('details',{id:'data-tools',class:'card card-pad',open:toolsOpen},h('summary',{},'Import, export en weergave'),
+    h('div',{class:'stack'},renderPortability(ctx),renderCsvPortability(ctx),card('Weergave',themeControl())));
+  details.addEventListener('toggle',()=>{toolsOpen=details.open;});
+  return details;
+}
+function renderLookback(root,ctx,openTitle) {
+  const show = part => { lookback = part; const kept = captureLibraryState(root); renderLookback(root,ctx,openTitle); if (kept) root.append(kept); };
+  if (lookback === 'analysis') renderAnalysis(root,ctx);
+  else root.replaceChildren(...renderHistory(ctx.data,openTitle));
+  root.prepend(h('div',{class:'view-switch',role:'group','aria-label':'Terugblik'},[['history','Geschiedenis'],['analysis','Cijfers']].map(([id,label]) =>
+    h('button',{type:'button',dataset:{lookback:id},'aria-pressed':String(lookback===id),onClick:()=>{ show(id); root.querySelector('[data-lookback='+id+']').focus(); }},label))));
+}
+
 // The one place where screens write: whatever they do, the stored lists keep
 // the order of merge(). See inMergeOrder().
-const ordered = ctx => Object.create(ctx, { update: { value: mutator =>
-  ctx.update(async draft => inMergeOrder((await mutator(draft)) ?? draft)) } });
+const ordered = ctx => Object.create(ctx, { data: quietData(ctx), update: { value: mutator =>
+  countWrite(() => ctx.update(async draft => inMergeOrder((await mutator(draft)) ?? draft))) } });
 
 export const app = {
   screens: [
-    {id:'overview',label:'Overzicht',icon:'overview'},
-    {id:'library',label:'Bibliotheek',icon:'list'},
-    {id:'history',label:'Geschiedenis',icon:'history'},
-    {id:'analysis',label:'Analyse',icon:'chart'},
+    {id:'overview',label:'Start',icon:['M4 11 12 4l8 7','M6 10v10h12V10','M10 20v-6h4v6']},
+    {id:'library',label:'Films',icon:['M4 5h16v14H4z','M8 5v14','M16 5v14','M4 9.7h4','M4 14.3h4','M16 9.7h4','M16 14.3h4']},
+    {id:'series',label:'Series',icon:['M4 8h16v11H4z','m8 4 4 4 4-4']},
+    {id:'history',label:'Terugblik',icon:'history'},
   ],
   schemaVersion: SCHEMA, initialData, merge, getMutationTimestamp,
   // Core runs this at every opening: a vault that still has another order is
@@ -48,33 +66,16 @@ export const app = {
   renderSettings(page,section,ctx) { if (page === 'tmdb') renderTmdbSettings(section,ctx); },
   render(root,coreContext) {
     const ctx = ordered(coreContext);
-    if (ctx.screen === 'library') { renderLibrary(root,ctx); return; }
+    if(ctx.screen==='library'||ctx.screen==='series'){renderLibrary(root,ctx,ctx.screen==='series'?'series':'movie');attachPosters(root,coreContext);return;}
     const libraryState=captureLibraryState(root);
-    if(ctx.screen==='analysis'){renderAnalysis(root,ctx);if(libraryState)root.append(libraryState);return;}
-    const texts = {
-      library: ['Nog geen titels','Films en series toevoegen wordt beschikbaar na de volgende ontwikkelfasen.'],
-    };
+    const goLibrary=(type,change)=>{prepareLibrary(root,type,change);ctx.go(type==='series'?'series':'library');};
     const openTitle=id=>{
-      if(ctx.getExternalRequestSignal().aborted||!ctx.data.mediaTitles.some(t=>t.id===id))return;
-      let node=root.querySelector('[data-library-state]');
-      if(!node){node=h('div',{hidden:true,dataset:{libraryState:'{}'}});root.append(node);}
-      const state=JSON.parse(node.dataset.libraryState);
-      node.dataset.libraryState=JSON.stringify({...state,selected:id,focusDetail:true});
-      ctx.go('library');
+      const title=ctx.getExternalRequestSignal().aborted?null:ctx.data.mediaTitles.find(t=>t.id===id);
+      if(title)goLibrary(title.type,{selected:id,focusDetail:true});
     };
-    if(ctx.screen==='history'){
-      root.replaceChildren(...renderHistory(ctx.data,openTitle));
-    }else if(ctx.screen==='overview'){
-      root.replaceChildren(
-        ...renderDashboard(ctx.data,openTitle),
-        renderPortability(ctx),
-        renderCsvPortability(ctx),
-        card('Weergave',themeControl())
-      );
-    } else {
-      const [title,description] = texts[ctx.screen] ?? texts.library;
-      root.replaceChildren(card(null,emptyState(title,description)));
-    }
+    if(ctx.screen==='history')renderLookback(root,ctx,openTitle);
+    else root.replaceChildren(...renderDashboard(root,ctx,openTitle,goLibrary),dataTools(ctx));
     if(libraryState)root.append(libraryState);
+    attachPosters(root,coreContext);
   }
 };

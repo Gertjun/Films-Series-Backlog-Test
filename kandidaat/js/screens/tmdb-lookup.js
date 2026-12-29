@@ -2,12 +2,10 @@
 // node and in the adapter's memory: never in the vault, storage or a log. The
 // Core signal ends it on another window, locking, settings and leaving.
 import {h} from '../core/dom.js';
-import {matchCandidates,TMDB_NOTICE} from '../provider/tmdb-normalization.js';
-import {previewTransport} from '../provider/metadata-preview-fixtures.js';
-import {REGIONS,readSyntheticTmdb,openSyntheticTmdbSession} from '../provider/tmdb-session.js';
+import {matchCandidates} from '../provider/tmdb-normalization.js';
+import {REGIONS,readTmdb,openTmdbSession,quotaLeft,noteQuota} from '../provider/tmdb-session.js';
+import {tmdbCredit} from './tmdb-credit.js';
 export const SESSION_MS=15*60*1000,OFFERS_MS=5*60*1000;
-// A refusal for too many requests outlives a closed block. Memory only.
-let quotaUntil=0;
 const button=(label,fn,cls='btn')=>h('button',{type:'button',class:cls,onClick:fn},label);
 const field=(label,control)=>h('label',{class:'field'},h('span',{},label),control);
 const hint=(...text)=>h('p',{class:'hint'},...text);
@@ -26,8 +24,7 @@ const errors={
  missing:'TMDB kent deze titel niet meer.',
  busy:'Er staan te veel verzoeken klaar. Probeer het zo opnieuw.',
  invalid:'TMDB gaf een antwoord dat de app niet vertrouwt. Er is niets getoond.'};
-const stamp=r=>hint('Bron: TMDB'+(r.synthetic?' (verzonnen voorbeeld)':'')+' · opgehaald '+new Date(r.fetchedAt).toLocaleString('nl-NL',{dateStyle:'short',timeStyle:'short'})+' · Nederlands');
-const notice=()=>h('p',{class:'hint',lang:'en'},TMDB_NOTICE);
+const stamp=r=>hint('Bron: TMDB'+' · opgehaald '+new Date(r.fetchedAt).toLocaleString('nl-NL',{dateStyle:'short',timeStyle:'short'})+' · Nederlands');
 export function renderTmdbLookup(title,ctx){
  const body=h('div',{class:'stack'}),host=h('details',{class:'tmdb-lookup',id:'tmdb-lookup'},h('summary',{},'Opzoeken bij TMDB'),body);
  let session=null,last=null,generation=0;
@@ -56,13 +53,13 @@ export function renderTmdbLookup(title,ctx){
  async function begin(repeat=null,refocus=false){
   stop();const mine=generation;
   let state=null;
-  try{state=await readSyntheticTmdb(ctx);}catch{/* Shown below. */}
+  try{state=await readTmdb(ctx);}catch{/* Shown below. */}
   if(mine!==generation||!host.isConnected||!host.open)return;
   if(!state){show(refocus,h('p',{role:'status'},'De instelling kon niet worden gelezen.'),button('Opnieuw proberen',()=>void begin(repeat,true)));return;}
   if(!state.enabled){show(refocus,h('p',{},'Filmgegevens van TMDB staan uit op dit apparaat.'),toSettings());return;}
   const signal=ctx.getExternalRequestSignal();
   let adapter;
-  try{adapter=await openSyntheticTmdbSession(ctx,{transport:previewTransport});}
+  try{adapter=await openTmdbSession(ctx);}
   catch{if(mine===generation&&host.isConnected)wiped('Zoeken is nu niet mogelijk.',refocus);return;}
   if(mine!==generation||signal.aborted||!host.isConnected||!host.open){adapter.close();return;}
   const wipe=()=>{if(session?.adapter===adapter)wiped();};
@@ -80,20 +77,19 @@ export function renderTmdbLookup(title,ctx){
   const year=h('input',{name:'tmdbYear',type:'number',min:1,max:9999,step:1,value:repeat?repeat.year??'':ownYear});
   const status=h('p',{role:'status','aria-live':'polite',id:'tmdb-status'}),problem=h('div',{class:'stack'});
   const results=h('div',{class:'stack',id:'tmdb-results'}),detail=h('div',{class:'stack',id:'tmdb-detail'});
-  const search=h('form',{id:'tmdb-search',class:'stack'},field('Titel die je opzoekt',query),field('Jaar (optioneel)',year),
+  const search=h('form',{id:'tmdb-search',class:'stack'},field('Titel die je verstuurt',query),field('Jaar (optioneel)',year),
    h('button',{type:'submit',class:'btn btn-primary'},'Zoeken bij TMDB'),
-   hint('Verzonnen gegevens: er gaat niets naar TMDB. Zoek op Aurora (film) of Atlas (serie). Met storing, geweigerd of limiet zie je een foutmelding.'));
+   hint('Alleen deze titel, het jaar, je taal en je land gaan naar TMDB. Er wordt niets opgeslagen.'));
   // One request at a time. A result is shown only while this block is live.
   async function request(work,show){
    if(own.busy)return;
    if(!live()){if(session===own)wiped();return;}
    fill(problem);
-   if(Date.now()<quotaUntil){refused('quota');return;}
+   if(quotaLeft()){refused('quota');return;}
    own.busy=true;body.setAttribute('aria-busy','true');status.textContent='Bezig met zoeken…';
    try{
     const response=await work();
     if(!live()){if(session===own)wiped();return;}
-    if(response.synthetic!==true)throw Error('Only fictional data is allowed.');
     status.textContent='';show(response);
    }catch(error){
     if(session!==own)return;
@@ -104,8 +100,8 @@ export function renderTmdbLookup(title,ctx){
   function refused(code){
    status.textContent='';
    if(code==='quota'){
-    quotaUntil=Math.max(quotaUntil,Math.min(own.adapter.getStatus().quotaUntil,Date.now()+60*60*1000));
-    const seconds=Math.max(1,Math.ceil((quotaUntil-Date.now())/1000));
+    noteQuota(own.adapter.getStatus().quotaUntil);
+    const seconds=Math.max(1,Math.ceil(quotaLeft()/1000));
     status.textContent='TMDB vraagt om te wachten. Probeer het over '+(seconds<90?seconds+' seconden':Math.ceil(seconds/60)+' minuten')+' opnieuw.';
     return;
    }
@@ -126,7 +122,7 @@ export function renderTmdbLookup(title,ctx){
       hint(reasons[reason]+(yearConflict?' · jaar wijkt af':'')),
       button('Gegevens bekijken',()=>open(c)))),
      found.length?hint('Bekijken maakt geen blijvende koppeling.'):null,
-     button('Opnieuw zoeken',()=>{query.focus();query.select();}),stamp(response),notice());
+     button('Opnieuw zoeken',()=>{query.focus();query.select();}),stamp(response),tmdbCredit());
     for(const [i,b] of [...results.querySelectorAll('.tmdb-result button')].entries())b.setAttribute('aria-label','Gegevens bekijken van '+found[i].candidate.title+' ('+(found[i].candidate.releaseYear??'jaar onbekend')+')');
     head.focus();
    });
@@ -145,7 +141,7 @@ export function renderTmdbLookup(title,ctx){
      h('section',{class:'stack tmdb-result'},h('h4',{},'Streamingaanbod in '+regionName(own.region)),
       button('Aanbod bekijken',()=>openOffers(x,offers)),offers),
      button('Sluiten en wissen',()=>{host.open=false;host.querySelector('summary').focus();}),
-     stamp(response),notice());
+     stamp(response),tmdbCredit());
     head.focus();
    });
   }
@@ -169,8 +165,8 @@ export function renderTmdbLookup(title,ctx){
     fill(node,v.state==='unknown'?h('p',{},'TMDB heeft geen aanbodgegevens voor '+regionName(v.region)+'. Dat betekent niet dat de titel nergens te zien is.'):
      v.state==='noListings'?h('p',{},'Geen aanbod vermeld voor '+regionName(v.region)+'. Dat is geen bewijs dat er niets is.'):
      h('ul',{},v.offers.map(o=>h('li',{},kinds[o.kind]+': '+o.name))),
-     hint(v.attribution+(response.synthetic?' (verzonnen voorbeeld)':'')+' · opgehaald '+new Date(response.fetchedAt).toLocaleString('nl-NL',{dateStyle:'short',timeStyle:'short'})+'. Geen garantie dat de titel nu te zien is.'),
-     v.link&&!response.synthetic?h('a',{href:v.link,target:'_blank',rel:'noopener noreferrer'},'Aanbod bekijken op TMDB'):null);
+     hint(v.attribution+' · opgehaald '+new Date(response.fetchedAt).toLocaleString('nl-NL',{dateStyle:'short',timeStyle:'short'})+'. Geen garantie dat de titel nu te zien is.'),
+     v.link?h('a',{href:v.link,target:'_blank',rel:'noopener noreferrer'},'Aanbod bekijken op TMDB'):null);
    });
   }
   fill(body,search,status,problem,results,detail);

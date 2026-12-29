@@ -136,6 +136,12 @@ export function applySeriesAction(snapshot,action,{now=Date.now()}={}){
   entityId=run({type:'correctWatch',recordId:w.id,effectiveAt:day,datePrecision:day===null?'unknown':'day',timeZone:day===null?null:zone,durationMinutes:minutes,durationSource:minutes===null?'unknown':action.durationSource,...(Object.hasOwn(action,'serviceId')?{serviceId:action.serviceId}: {})});break;
  }
  case 'voidEpisodeWatch':{const w=data.watchRecords.find(w=>w.id===action.recordId);series(w?.titleId);entityId=run({type:'voidWatch',recordId:w.id});break;}
+ // Take back a viewing just recorded, together with the status it replaced.
+ // The viewing round it started stays, like every other recorded event.
+ case 'undoEpisodeWatch':{
+  const w=data.watchRecords.find(w=>w.id===action.recordId),t=series(w?.titleId);entityId=run({type:'voidWatch',recordId:w.id});
+  if(t.status==='inProgress'&&action.previousStatus!==t.status)run({type:'setStatus',titleId:t.id,status:action.previousStatus});break;
+ }
  case 'resolveSeriesWatchConflict':{const c=data.historyConflicts.find(c=>c.id===action.conflictId);series(c?.aggregateId);entityId=run({type:'resolveDuplicateWatch',conflictId:c.id,action:action.action,...(action.action==='keepOne'?{chosenEventId:action.chosenEventId}:{})});break;}
  default:reject('Onbekende serieactie.');
  }

@@ -1,33 +1,45 @@
 import {h} from '../core/dom.js';
 import {card,emptyState} from '../core/ui.js';
 import {dashboardSummary} from '../domain/analytics.js';
-const fmt=n=>n.toLocaleString('nl-NL');
-const label=t=>t.type==='movie'?'Film':'Serie';
-const status={backlog:'Backlog',inProgress:'Bezig',watched:'Bekeken',paused:'Gepauzeerd',stopped:'Gestopt'};
-const metric=(title,val,detail)=>h('section',{class:'card card-pad media-summary'},h('h2',{class:'card-title'},title),h('p',{class:'media-summary-value'},val),h('p',{class:'hint'},detail));
-function entry(t,detail,open){
- return h('button',{type:'button',class:'film-row dashboard-row',dataset:{dashboardTitle:t.id},onClick:()=>open(t.id)},h('span',{class:'film-row-main'},h('strong',{},t.title),h('span',{class:'hint'},detail)),h('span',{'aria-hidden':'true'},'›'));
+import {listMedia,isFinished} from '../domain/films.js';
+import {seriesProjectionIndex} from '../domain/series.js';
+import {cover} from './cover.js';
+import {tile,tick,upNext,filmSub} from './tiles.js';
+const MAX_FOUND=12;
+const plural=(n,one,many)=>n.toLocaleString('nl-NL')+' '+(n===1?one:many);
+const date=day=>new Date(day+'T12:00:00Z').toLocaleDateString('nl-NL',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const row=(title,detail,onClick)=>h('button',{type:'button',class:'plain-row',onClick},h('strong',{},title),h('span',{class:'hint'},detail));
+
+function shelf(type,titles,conflicted,goLibrary){
+ const open=titles.filter(t=>t.type===type&&!isFinished(t,conflicted)),busy=open.filter(t=>t.status==='inProgress'&&!conflicted.has(t.id)).length;
+ return h('button',{type:'button',class:'card media-summary',dataset:{shelf:type},onClick:()=>goLibrary(type,{view:'list',filter:{}})},
+  h('span',{class:'cover-fan','aria-hidden':'true'},[...open].sort((a,b)=>b.priority-a.priority||(a.id<b.id?-1:1)).slice(0,3).reverse().map(t=>cover(t.id))),
+  h('strong',{},type==='movie'?'Films':'Series'),h('span',{class:'media-summary-value'},open.length.toLocaleString('nl-NL')+' op de lijst'),h('span',{class:'hint'},busy.toLocaleString('nl-NL')+' bezig'));
 }
-function list(title,items,describe,open,empty,notes){
- return card(title,h('p',{class:'hint'},notes),items.length?h('div',{class:'film-list'},items.map(t=>entry(t,describe(t),open))):emptyState(empty,'Geen passende geregistreerde titels.'));
-}
-export function renderDashboard(data,open){
- let d;try{d=dashboardSummary(data);}catch{d=null;}
- if(!d)return [card('Overzicht niet beschikbaar',h('p',{role:'alert'},'De persoonlijke projectie kan niet worden bevestigd. Er worden geen statistieken berekend.'))];
- const c=d.counts,v=d.viewing,known=v.actualCount+v.estimatedCount;
- return [
-  card('Films & Series Backlog',h('p',{class:'hint'},'Actuele bibliotheekstand · '+d.day+' · '+d.zone+'. Betwiste titels: '+fmt(c.conflicts)+'; niet opgenomen in de statuskaarten.')),
-  h('div',{class:'media-summary-grid',id:'dashboard-metrics'},
-   metric('Films in backlog',fmt(c.movieBacklog),'Status Backlog'),
-   metric('Series in backlog',fmt(c.seriesBacklog),'Status Backlog'),
-   metric('Films bezig',fmt(c.movieInProgress),'Status Bezig'),
-   metric('Series bezig',fmt(c.seriesInProgress),'Status Bezig'),
-   metric('Werkelijke kijktijd dit jaar',v.actualCount?fmt(v.actualMinutes)+' min':'—',fmt(v.actualCount)+' met werkelijke duur'),
-   metric('Geschatte kijktijd dit jaar',v.estimatedCount?fmt(v.estimatedMinutes)+' min':'—',fmt(v.estimatedCount)+' met geschatte duur')),
-  card('Dekking kijktijd',h('p',{class:'hint'},fmt(known)+' van '+fmt(v.watchCount)+' toegewezen kijkmomenten met bekende duur; '+fmt(v.unknownDateCount)+' zonder datum en '+fmt(v.ambiguousDateCount)+' met afwijkende dagtijdzone in de kluis. Alleen geobserveerde registraties, geen volledige kijkdekking.')),
-  list('Verder kijken',d.ongoing,t=>label(t)+' · '+status[t.status]+(t.type==='series'?(t.conflict?' · Catalogusconflict':t.next?' · Bekende volgende: S'+t.next.season+' A'+t.next.episode+(t.next.label?' — '+t.next.label:'')+(t.catalogComplete?'':' · Catalogus onvolledig/onbevestigd'):' · Geen bekende volgende aflevering') :''),open,'Nog geen kijkgegevens','Bezig of gepauzeerd; geen automatische statusmutatie. Maximaal 10.'),
-  list('Prioriteit in backlog',d.priorities,t=>label(t)+' · Prioriteit '+t.priority,open,'Geen prioriteiten','Hoogste handmatige prioriteit eerst. Maximaal 10.'),
-  list('Recent toegevoegd',d.recent,t=>label(t)+' · '+new Date(t.createdAt).toLocaleDateString('nl-NL',{timeZone:d.zone})+' · '+(t.conflict?'Conflict':status[t.status]),open,'Nog geen titels toegevoegd','Registratiedatum, geen releasedatum. Maximaal 10.'),
-  list('Komende bekende afleveringen',d.upcoming,t=>t.releaseDay+' · S'+t.season+' A'+t.episode,open,'Geen bekende komende afleveringen','Uitsluitend handmatige toekomstige reguliere afleveringen; catalogus kan onvolledig zijn. Geen actuele providerinformatie. Maximaal 10.')
- ];
+export function renderDashboard(root,ctx,open,goLibrary){
+ const data=ctx.data;let d;try{d=dashboardSummary(data);}catch{d=null;}
+ if(!d)return [card('Start niet beschikbaar',h('p',{role:'alert'},'De persoonlijke projectie kan niet worden bevestigd. Er worden geen statistieken berekend.'))];
+ const active=data.mediaTitles.filter(t=>t.removedAt===null),byId=new Map(active.map(t=>[t.id,t])),index=seriesProjectionIndex(data);
+ const conflicted=new Set(data.historyConflicts.filter(c=>c.state==='open').map(c=>c.aggregateId)),disputed=active.filter(t=>conflicted.has(t.id));
+ const show=(t,wide)=>{
+  const next=t.type==='series'?upNext(index,t):null,conflict=conflicted.has(t.id)||!!next?.progress.conflict;
+  return tile(t,{open,conflict,sub:next?next.text+(wide&&next.episode?.label?' · '+next.episode.label:''):filmSub(t),className:wide?'tile-wide':'',dataset:{dashboardTitle:t.id},
+   action:wide&&next&&!conflict?tick(root,ctx,t,next,data):null});
+ };
+ const query=h('input',{type:'search',name:'startQuery',placeholder:'Zoek een film of serie','aria-label':'Zoek een film of serie',autocomplete:'off'});
+ const found=h('div',{class:'stack',hidden:true}),home=h('div',{class:'start-home'});
+ query.addEventListener('input',()=>{
+  const asked=query.value.trim()!=='',rows=asked?listMedia(ctx.data,{query:query.value}):[];
+  found.hidden=!asked;home.hidden=asked;
+  found.replaceChildren(h('p',{class:'hint',role:'status'},rows.length?plural(rows.length,'titel','titels')+' gevonden'+(rows.length>MAX_FOUND?', de eerste '+MAX_FOUND+' staan hier':''):'Niets gevonden'),
+   h('div',{class:'cover-grid cover-grid-movie'},rows.slice(0,MAX_FOUND).map(t=>show(t,false))));
+ });
+ home.append(
+  disputed.length?h('section',{class:'notice',role:'alert'},h('strong',{},plural(disputed.length,'titel heeft','titels hebben')+' een conflict in de geschiedenis'),
+   ...['movie','series'].filter(type=>disputed.some(t=>t.type===type)).map(type=>h('button',{type:'button',class:'btn btn-small',onClick:()=>goLibrary(type,{filter:{status:'conflict'},filterOpen:true})},(type==='movie'?'Films':'Series')+' met een conflict bekijken'))):'',
+  h('section',{class:'start-section'},h('h2',{},'Verder kijken'),
+   d.ongoing.length?h('div',{class:'cover-strip',role:'group','aria-label':'Verder kijken',tabindex:'0'},d.ongoing.map(t=>show(byId.get(t.id),true))):h('div',{class:'card'},emptyState('Nog geen kijkgegevens','Titels waar je aan begint, komen hier te staan.'))),
+  h('div',{class:'media-summary-grid',id:'dashboard-metrics'},shelf('movie',active,conflicted,goLibrary),shelf('series',active,conflicted,goLibrary)),
+  d.upcoming.length?card('Binnenkort',h('div',{class:'plain-list'},d.upcoming.slice(0,5).map(t=>row(t.title,date(t.releaseDay)+' · S'+t.season+' A'+t.episode,()=>open(t.id)))),h('p',{class:'hint'},'Alleen afleveringen die je zelf hebt ingevoerd.')):'');
+ return [query,found,home];
 }

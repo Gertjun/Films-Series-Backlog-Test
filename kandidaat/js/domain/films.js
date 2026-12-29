@@ -6,6 +6,8 @@ export const STATUS_LABELS={backlog:'Backlog',inProgress:'Bezig',watched:'Bekeke
 export const normalizeTitle=s=>String(s??'').normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('nl-NL');
 const names=t=>[t.title,t.originalTitle,...(t.alternativeTitles??[])].filter(Boolean).map(normalizeTitle);
 export const releaseYear=t=>t.releaseYear??(t.releaseDay?Number(t.releaseDay.slice(0,4)):null);
+// Seen or stopped, and not disputed: no longer something to watch.
+export const isFinished=(t,conflicted)=>!conflicted.has(t.id)&&['watched','stopped'].includes(t.status);
 export function matchingFilms(data,title,except=null){const needle=normalizeTitle(title);return needle?(data.mediaTitles??[]).filter(t=>t.type==='movie'&&t.id!==except&&names(t).includes(needle)):[];}
 export function listFilms(data,filter={}){return listMedia(data,filter,'movie');}
 export function listMedia(data,filter={},type='all'){return selectMedia(data,filter,type,true);}

@@ -1,9 +1,11 @@
 import {h,formValues} from '../core/dom.js';
 import {card,emptyState} from '../core/ui.js';
-import {STATUS_LABELS,listFilms,executeFilmAction,matchingFilms,normalizeTitle,releaseYear,filmFacets,listMedia,mediaFacets} from '../domain/films.js';
+import {STATUS_LABELS,executeFilmAction,matchingFilms,normalizeTitle,releaseYear,listMedia,mediaFacets,isFinished} from '../domain/films.js';
 import {executeServiceAction,serviceOptions,serviceLabel} from '../domain/services.js';
 import {executeCommand} from '../domain/mutations.js';
 import {renderTmdbLookup} from './tmdb-lookup.js';
+import {cover} from './cover.js';
+import {tile,tick,upNext,filmSub,iconButton} from './tiles.js';
 import {executeSeriesAction,matchingSeries,seriesEpisodes,seriesProjectionIndex,seriesProgress,localDay} from '../domain/series.js';
 const button=(text,fn,cls='btn')=>h('button',{type:'button',class:cls,onClick:fn},text);
 const PAGE_SIZE=40;
@@ -55,10 +57,22 @@ function viewingFields(r={},data){
  field('Soort kijktijd',select('source',[['actual','Werkelijk'],['estimate','Geschat']],r.durationSource==='estimate'?'estimate':'actual')),serviceField(data,r)];
 }
 // Session-only DOM state: Core clears app-root on lock; no module-level title/query cache.
+// One hidden node holds the state of both screens, so a filter survives a visit elsewhere.
+const readState=node=>node?JSON.parse(node.dataset.libraryState):{};
+const stateNode=state=>h('div',{hidden:true,dataset:{libraryState:JSON.stringify(state)}});
 export function captureLibraryState(root){
- const old=root.querySelector('#film-filters');
- if(!old)return root.querySelector('[data-library-state]');
- return h('div',{hidden:true,dataset:{libraryState:JSON.stringify({filter:formValues(old),selected:root.querySelector('[data-film-detail]')?.dataset.filmDetail??root.querySelector('[data-series-detail]')?.dataset.seriesDetail,seriesFilter:root.querySelector('#series-filters')?formValues(root.querySelector('#series-filters')):{},scroll:root.querySelector('#film-list')?.scrollTop??0,seriesScroll:root.querySelector('#series-list')?.scrollTop??0,moviePage:Number(root.querySelector('#film-list')?.dataset.page??0),seriesPage:Number(root.querySelector('#series-list')?.dataset.page??0),collectionsOpen:root.querySelector('#collection-manager')?.open??false,servicesOpen:root.querySelector('#service-manager')?.open??false})}});
+ const node=root.querySelector('[data-library-state]'),live=root.querySelector('[data-library]');
+ if(!live)return node;
+ const state=readState(node),find=x=>live.querySelector(x),detail=find('.film-detail');
+ return stateNode({...state,collectionsOpen:find('#collection-manager').open,servicesOpen:find('#service-manager').open,
+  [live.dataset.library]:{filter:formValues(find('.film-filters')),view:live.dataset.view,page:Number(find('.film-list').dataset.page),
+   addOpen:!find('.library-add').hidden,filterOpen:!find('.library-filters').hidden,selected:detail?.dataset.filmDetail??detail?.dataset.seriesDetail}});
+}
+/** Put a title, or a filter, ready for the next visit to its screen. */
+export function prepareLibrary(root,type,change){
+ const node=captureLibraryState(root),state=readState(node);
+ root.querySelector('[data-library-state]')?.remove();
+ root.append(stateNode({...state,[type]:{...state[type],...change}}));
 }
 function renderCollectionManager(data,ctx,open,expanded){
  const create=form('collection-create',[field('Collectienaam',h('input',{name:'name',required:true,maxlength:500,autocomplete:'off'}))],'Collectie aanmaken',v=>executeFilmAction(ctx,{type:'createCollection',name:v.name}),ctx);
@@ -93,60 +107,94 @@ function renderServiceManager(data,ctx,expanded){
 }
 const serviceFilterOptions=data=>[['all','Alle kijkdiensten'],['unknown','Dienst onbekend'],...serviceOptions(data,{includeArchived:true})];
 function availabilityNotice(){return h('p',{class:'hint'},'Kijkdiensten hieronder zijn eigen registraties, geen bewijs van actueel streamingaanbod.');}
-export function renderLibrary(root,ctx){
+const KINDS={
+ movie:{prefix:'film',one:'film',many:'films',views:[['list','Op de lijst'],['seen','Bekeken']],addTitle:'Film toevoegen',nameLabel:'Filmtitel',searchLabel:'Zoeken',results:'Filmresultaten',removed:'Verwijderde films',favorite:'Alleen favorieten',
+  add:(ctx,title,allowDuplicate)=>executeFilmAction(ctx,{type:'addMovie',title,allowDuplicate}),matching:matchingFilms,idKey:'filmId',sorts:[['runtime','Kortste speelduur']]},
+ series:{prefix:'series',one:'serie',many:'series',views:[['list','Kijklijst'],['seen','Bekeken']],addTitle:'Serie toevoegen',nameLabel:'Serietitel',searchLabel:'Series zoeken',results:'Serieresultaten',removed:'Verwijderde series',favorite:'Alleen favoriete series',
+  add:(ctx,title,allowDuplicate)=>executeSeriesAction(ctx,{type:'addSeries',title,allowDuplicate}),matching:matchingSeries,idKey:'seriesId',sorts:[]}
+};
+// The filters as they are when nothing is chosen; "view" follows the two tabs.
+const NO_FILTER={query:'',status:'view',sort:'title',priority:'all',rating:'all',genre:'all',year:'all',collection:'all',service:'all'};
+const PLUS=['M12 5v14','M5 12h14'],SEARCH=['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Z','m20 20-4-4'];
+/** The Films screen (type 'movie') or the Series screen (type 'series'). */
+export function renderLibrary(root,ctx,type){
  // State exists only in the currently rendered screen, never in localStorage.
- const stateNode=captureLibraryState(root),state=stateNode?JSON.parse(stateNode.dataset.libraryState):{},filter=state.filter??{};
- const selected=state.selected;
- const oldScroll=state.scroll??0;let moviePage=state.moviePage??0;
- const data=ctx.data,detail=h('div',{id:'film-detail'}),list=h('div',{id:'film-list',class:'film-list',role:'region','aria-label':'Filmresultaten',tabindex:'0'});
- const movieData=data.mediaTitles.filter(t=>t.type==='movie');
- const genres=[...new Map(movieData.flatMap(t=>t.genres??[]).map(g=>[normalizeTitle(g),g])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'nl'));
- const years=[...new Set(movieData.map(releaseYear).filter(y=>y!==null))].sort((a,b)=>b-a).map(y=>[String(y),String(y)]);
- const add=form('film-add',[field('Filmtitel',h('input',{name:'title',required:true,maxlength:500,autocomplete:'off'}))],'Film toevoegen',async v=>{
-  const duplicate=matchingFilms(ctx.data,v.title).length>0;
-  if(duplicate&&!ctx.confirm('Een film met deze titel bestaat al, mogelijk bij Verwijderd. Toch toevoegen?'))return false;
-  await executeFilmAction(ctx,{type:'addMovie',title:v.title,allowDuplicate:duplicate});
+ const here=root.querySelector('[data-library]')?.dataset.library===type,state=readState(captureLibraryState(root)),old=state[type]??{},k=KINDS[type];
+ // Coming from another screen shows the covers again, unless a title was asked for.
+ const selected=here||old.focusDetail?old.selected:null;
+ const data=ctx.data,titles=data.mediaTitles.filter(t=>t.type===type),initial={...NO_FILTER,...old.filter};
+ let page=old.page??0,view=old.view??'list';
+ const genres=[...new Map(titles.flatMap(t=>t.genres??[]).map(g=>[normalizeTitle(g),g])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'nl'));
+ const years=[...new Set(titles.map(releaseYear).filter(y=>y!==null))].sort((a,b)=>b-a).map(y=>[String(y),String(y)]);
+ const add=form(k.prefix+'-add',[field(k.nameLabel,h('input',{name:'title',required:true,maxlength:500,autocomplete:'off'}))],k.addTitle,async v=>{
+  const duplicate=k.matching(ctx.data,v.title).length>0;
+  if(duplicate&&!ctx.confirm('Een '+k.one+' met deze titel bestaat al, mogelijk bij Verwijderd. Toch toevoegen?'))return false;
+  return k.add(ctx,v.title,duplicate);
  },ctx);
- const filters=h('form',{id:'film-filters',class:'film-filters'},
-  field('Zoeken',h('input',{name:'query',type:'search',value:filter.query??'',placeholder:'Zoek titel of alternatieve titel',autocomplete:'off'})),
-  field('Status',select('status',[['all','Alle statussen'],...options,['conflict','Conflict']],filter.status??'all')),
-  field('Sorteren',select('sort',[['title','Titel A–Z'],['priority','Prioriteit'],['newest','Nieuwste'],['rating','Beoordeling'],['year','Releasejaar'],['runtime','Kortste speelduur']],filter.sort??'title')),
-  field('Prioriteit',select('priority',[['all','Alle prioriteiten'],...priorityOptions],filter.priority??'all')),
-  field('Beoordeling',select('rating',[['all','Alle beoordelingen'],['rated','Beoordeeld'],['unrated','Niet beoordeeld'],...ratingOptions.slice(1).map(([v,l])=>['score:'+v,l])],filter.rating??'all')),
-  field('Genre',select('genre',[['all','Alle genres'],['unknown','Genre onbekend'],...genres.map(([k,g])=>['genre:'+k,g])],filter.genre??'all')),
-  field('Releasejaar',select('year',[['all','Alle jaren'],['unknown','Jaar onbekend'],...years],filter.year??'all')),
-  field('Collectie',select('collection',[['all','Alle collecties'],...collectionOptions(data)],filter.collection??'all')),
-  field('Geregistreerd via',select('service',serviceFilterOptions(data),filter.service??'all')),
-  h('label',{class:'check'},h('input',{type:'checkbox',name:'favorite',checked:!!filter.favorite}),'Alleen favorieten'),
-  h('label',{class:'check'},h('input',{type:'checkbox',name:'removed',checked:!!filter.removed}),'Verwijderde films'),
-  button('Filters wissen',()=>{filters.reset();filters.elements.query.value='';filters.elements.status.value='all';filters.elements.sort.value='title';filters.elements.priority.value='all';filters.elements.rating.value='all';filters.elements.collection.value='all';filters.elements.service.value='all';filters.elements.genre.value='all';filters.elements.year.value='all';filters.elements.favorite.checked=false;filters.elements.removed.checked=false;moviePage=0;renderRows();},'btn btn-ghost'));
+ const clear=({keepSort=true}={})=>{for(const [name,value] of Object.entries(NO_FILTER))if(name!=='sort'||!keepSort)filters.elements[name].value=value;filters.elements.favorite.checked=filters.elements.removed.checked=false;page=0;renderRows();};
+ const filters=h('form',{id:k.prefix+'-filters',class:'film-filters'},
+  field(k.searchLabel,h('input',{name:'query',type:'search',value:initial.query,placeholder:'Zoek titel of alternatieve titel',autocomplete:'off'})),
+  field('Status',select('status',[['view','Volgens tabblad'],['all','Alle statussen'],...options,['conflict','Conflict']],initial.status)),
+  field('Sorteren',select('sort',[['title','Bezig eerst, dan A–Z'],['priority','Prioriteit'],['newest','Nieuwste'],['rating','Beoordeling'],['year','Releasejaar'],...k.sorts],initial.sort)),
+  field('Prioriteit',select('priority',[['all','Alle prioriteiten'],...priorityOptions],initial.priority)),
+  field('Beoordeling',select('rating',[['all','Alle beoordelingen'],['rated','Beoordeeld'],['unrated','Niet beoordeeld'],...ratingOptions.slice(1).map(([v,l])=>['score:'+v,l])],initial.rating)),
+  field('Genre',select('genre',[['all','Alle genres'],['unknown','Genre onbekend'],...genres.map(([key,g])=>['genre:'+key,g])],initial.genre)),
+  field('Releasejaar',select('year',[['all','Alle jaren'],['unknown','Jaar onbekend'],...years],initial.year)),
+  field('Collectie',select('collection',[['all','Alle collecties'],...collectionOptions(data)],initial.collection)),
+  field('Geregistreerd via',select('service',serviceFilterOptions(data),initial.service)),
+  h('label',{class:'check'},h('input',{type:'checkbox',name:'favorite',checked:!!initial.favorite}),k.favorite),
+  h('label',{class:'check'},h('input',{type:'checkbox',name:'removed',checked:!!initial.removed}),k.removed),
+  button('Filters wissen',()=>clear({keepSort:false}),'btn btn-ghost'));
+ const list=h('div',{id:k.prefix+'-list',class:'film-list cover-grid cover-grid-'+type,role:'region','aria-label':k.results,tabindex:'0'});
+ const detail=h('div',{id:'film-detail'}),count=h('p',{class:'hint',role:'status'});
+ const addPanel=h('div',{class:'library-add',id:k.prefix+'-add-panel',hidden:!old.addOpen},card(k.addTitle,add));
+ const filterPanel=h('div',{class:'library-filters',id:k.prefix+'-filter-panel',hidden:!old.filterOpen},card('Zoeken en filteren',filters));
+ const toggle=(label,paths,panel,field)=>{
+  const el=iconButton(label,paths,()=>{panel.hidden=!panel.hidden;el.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)field().focus();},{'aria-expanded':String(!panel.hidden),'aria-controls':panel.id,'data-toggle':panel.id});
+  return el;
+ };
+ const filterButton=toggle('Zoeken en filteren',SEARCH,filterPanel,()=>filters.elements.query);
+ const views=k.views.map(([id,label])=>h('button',{type:'button',dataset:{view:id},onClick:()=>{view=id;clear();}},label));
+ const managers=card(null,renderCollectionManager(data,ctx,id=>{clear();filters.elements.collection.value=id;renderRows();list.scrollIntoView({block:'nearest'});},!!state.collectionsOpen),renderServiceManager(data,ctx,!!state.servicesOpen));
+ const screen=h('div',{class:'library',dataset:{library:type}},
+  h('div',{class:'library-browse'},
+   h('div',{class:'library-bar'},h('div',{class:'view-switch',role:'group','aria-label':'Weergave'},views),filterButton,toggle(k.addTitle,PLUS,addPanel,()=>add.elements.title)),
+   addPanel,filterPanel,count,list,managers),detail);
  function open(id,moveFocus=true){
   const t=ctx.data.mediaTitles.find(x=>x.id===id);if(!t){detail.replaceChildren();return;}
-  const row=()=>[...root.querySelectorAll('[data-film-id],[data-series-id]')].find(el=>(el.dataset.filmId??el.dataset.seriesId)===id);
-  const close=()=>{detail.replaceChildren();(row()??root.querySelector(t.type==='series'?'#series-filters [name=query]':'#film-filters [name=query]'))?.focus();};
-  detail.replaceChildren(t.type==='series'?renderSeriesDetail(t,ctx,close):renderFilmDetail(t,ctx,close));
+  const close=()=>{detail.replaceChildren();([...list.querySelectorAll('.film-row')].find(el=>el.dataset[k.idKey]===id)??filterButton).focus();};
+  detail.replaceChildren(type==='series'?renderSeriesDetail(t,ctx,close):renderFilmDetail(t,ctx,close));
+  detail.firstChild.prepend(cover(t.id,'cover detail-cover'));
   const heading=detail.querySelector('h2');heading.tabIndex=-1;
   if(moveFocus)heading.focus();
  }
- const facetNames=['status','priority','rating','genre','year','collection','service'];
- const facetLabels=new Map(facetNames.map(name=>[name,[...filters.elements[name].options].map(o=>[o.value,o.textContent])]));
+ const facetLabels=new Map(['status','priority','rating','genre','year','collection','service'].map(name=>[name,[...filters.elements[name].options].map(o=>[o.value,o.textContent])]));
  function renderRows(){
-  const v=formValues(filters),d=ctx.data,criteria={...v,favorite:!!v.favorite,removed:!!v.removed},rows=listFilms(d,criteria),facets=filmFacets(d,criteria);
-  for(const [name,labels] of facetLabels)for(const [i,[value,label]] of labels.entries())filters.elements[name].options[i].textContent=label+' ('+(facets[name].get(value)??0)+')';
-  moviePage=clampPage(moviePage,rows.length);list.dataset.page=String(moviePage);
-  list.replaceChildren(h('p',{class:'hint',role:'status'},rows.length+' films'),...(rows.length?pageRows(rows,moviePage).map(t=>{
-   const conflicts=d.historyConflicts.some(c=>c.aggregateId===t.id&&c.state==='open');
-   const rating=d.ratings.find(r=>r.titleId===t.id&&r.cycleId===null)?.score??null;
-   return h('button',{type:'button',class:'film-row',dataset:{filmId:t.id},onClick:()=>open(t.id)},
-    h('span',{class:'film-poster-placeholder','aria-hidden':'true'},'▣'),
-    h('span',{class:'film-row-main'},h('strong',{},t.title+(releaseYear(t)?' ('+releaseYear(t)+')':'')),h('span',{class:'hint'},[...(t.genres??[]),t.runtimeMinutes?t.runtimeMinutes+' min':null].filter(Boolean).join(' · ')),h('span',{class:'hint'},conflicts?'Conflict – status onzeker':STATUS_LABELS[t.status]+' · Prioriteit '+t.priority)),
-    h('span',{class:'film-row-end'},t.favorite?h('span',{'aria-label':'Favoriet'},'★'):null,h('span',{'aria-label':rating===null?'Niet beoordeeld':'Beoordeling '+rating},rating===null?'—':String(rating))));
-  }):[emptyState('Nog geen titels','Voeg een film toe of pas de filters aan.')]),pager(rows.length,moviePage,n=>{moviePage=n;renderRows();list.scrollTop=0;list.focus();}));
+  const v=formValues(filters),d=ctx.data,searching=!!v.favorite||!!v.removed||Object.entries(NO_FILTER).some(([name,value])=>name!=='sort'&&v[name].trim()!==value);
+  // A search or a filter looks through every title, not only through the open tab.
+  const criteria={...v,status:v.status==='view'?'all':v.status,favorite:!!v.favorite,removed:!!v.removed},facets=mediaFacets(d,criteria,type);
+  const conflicts=new Set(d.historyConflicts.filter(c=>c.state==='open').map(c=>c.aggregateId)),ratings=new Map(d.ratings.filter(r=>r.cycleId===null).map(r=>[r.titleId,r.score]));
+  let rows=listMedia(d,criteria,type);
+  if(!searching)rows=rows.filter(t=>isFinished(t,conflicts)===(view==='seen'));
+  if(v.sort==='title'){const busy=t=>t.status==='inProgress'&&!conflicts.has(t.id);rows=[...rows.filter(busy),...rows.filter(t=>!busy(t))];}
+  for(const [name,labels] of facetLabels)for(const [i,[value,label]] of labels.entries())filters.elements[name].options[i].textContent=value==='view'?label:label+' ('+(facets[name].get(value)??0)+')';
+  screen.dataset.view=view;for(const el of views)el.setAttribute('aria-pressed',String(!searching&&el.dataset.view===view));
+  filterButton.toggleAttribute('data-active',searching);
+  count.textContent=rows.length+' '+(rows.length===1?k.one:k.many)+(searching?' gevonden':'');
+  page=clampPage(page,rows.length);list.dataset.page=String(page);
+  const series=type==='series'?seriesProjectionIndex(d):null;
+  const tiles=pageRows(rows,page).map(t=>{
+   const next=series&&upNext(series,t),conflict=conflicts.has(t.id)||!!next?.progress.conflict;
+   return tile(t,{open,conflict,rating:ratings.get(t.id)??null,sub:next?next.text:filmSub(t),dataset:{[k.idKey]:t.id},
+    note:next&&!next.progress.conflict?next.progress.watchedKnown+' van '+next.progress.knownAired+' bekende verschenen afleveringen gezien':t.priority?'Prioriteit '+t.priority:null,
+    action:next&&!conflict&&!isFinished(t,conflicts)?tick(root,ctx,t,next,d):null});
+  });
+  list.replaceChildren(...(rows.length?tiles:[searching||titles.some(t=>t.removedAt===null)?emptyState('Niets gevonden',searching?'Pas de filters aan.':'Kies het andere tabblad of voeg een '+k.one+' toe.'):emptyState('Nog geen titels','Voeg een '+k.one+' toe met de plusknop.')]),
+   pager(rows.length,page,n=>{page=n;renderRows();list.focus();list.scrollIntoView({block:'start'});}));
  }
- filters.addEventListener('submit',e=>e.preventDefault());filters.addEventListener('input',e=>{if(e.target.name==='query'){moviePage=0;renderRows();}});filters.addEventListener('change',e=>{if(e.target.name!=='query'){moviePage=0;renderRows();}});
- const series=renderSeriesLibrary(data,ctx,open,state.seriesFilter??{},state.seriesPage??0);
- const manager=renderCollectionManager(data,ctx,id=>{filters.elements.collection.value=id;moviePage=0;renderRows();series.selectCollection(id);list.scrollIntoView({block:'nearest'});},!!state.collectionsOpen);
- root.replaceChildren(card('Films toevoegen',add),card('Bibliotheek',filters,list),series.node,card('Collecties',manager),card('Kijkdiensten',renderServiceManager(data,ctx,!!state.servicesOpen)),detail);renderRows();list.scrollTop=oldScroll;root.querySelector('#series-list').scrollTop=state.seriesScroll??0;if(selected)open(selected,state.focusDetail===true);
+ filters.addEventListener('submit',e=>e.preventDefault());filters.addEventListener('input',e=>{if(e.target.name==='query'){page=0;renderRows();}});filters.addEventListener('change',e=>{if(e.target.name!=='query'){page=0;renderRows();}});
+ if(old.focusDetail&&selected)view=isFinished(data.mediaTitles.find(t=>t.id===selected),new Set(data.historyConflicts.filter(c=>c.state==='open').map(c=>c.aggregateId)))?'seen':'list';
+ root.replaceChildren(screen,stateNode({...state,[type]:{}}));renderRows();if(selected)open(selected,old.focusDetail===true);
 }
 function renderFilmDetail(t,ctx,close){
  const d=ctx.data,conflicts=d.historyConflicts.filter(c=>c.aggregateId===t.id&&c.state==='open'),removed=t.removedAt!==null;
@@ -211,44 +259,6 @@ function renderFilmDetail(t,ctx,close){
 
 async function seriesAction(ctx,cmd){
  try{await executeSeriesAction(ctx,cmd);ctx.toast('Opgeslagen.','ok');}catch(e){ctx.toast(e.message,'error');}
-}
-function renderSeriesLibrary(data,ctx,open,previous,initialPage=0){
- let seriesPage=initialPage;
- const add=form('series-add',[field('Serietitel',h('input',{name:'title',required:true,maxlength:500,autocomplete:'off'}))],'Serie toevoegen',async v=>{
-  const duplicate=matchingSeries(ctx.data,v.title).length>0;
-  if(duplicate&&!ctx.confirm('Een serie met deze titel bestaat al, mogelijk verwijderd. Toch toevoegen?'))return false;
-  return executeSeriesAction(ctx,{type:'addSeries',title:v.title,allowDuplicate:duplicate});
- },ctx);
- const list=h('div',{id:'series-list',class:'film-list',role:'region','aria-label':'Serieresultaten',tabindex:'0'});
- const seriesData=data.mediaTitles.filter(t=>t.type==='series');
- const genres=[...new Map(seriesData.flatMap(t=>t.genres??[]).map(g=>[normalizeTitle(g),g])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'nl'));
- const years=[...new Set(seriesData.map(releaseYear).filter(y=>y!==null))].sort((a,b)=>b-a);
- const filters=h('form',{id:'series-filters',class:'film-filters'},
-  field('Series zoeken',h('input',{name:'query',type:'search',value:previous.query??'',autocomplete:'off'})),
-  field('Status serie',select('status',[['all','Alle statussen'],...options,['conflict','Conflict']],previous.status??'all')),
-  field('Sorteren',select('sort',[['title','Titel A–Z'],['priority','Prioriteit'],['newest','Nieuwste'],['rating','Beoordeling'],['year','Releasejaar']],previous.sort??'title')),
-  field('Prioriteit',select('priority',[['all','Alle prioriteiten'],...priorityOptions],previous.priority??'all')),
-  field('Beoordeling',select('rating',[['all','Alle beoordelingen'],['rated','Beoordeeld'],['unrated','Niet beoordeeld'],...ratingOptions.slice(1).map(([v,l])=>['score:'+v,l])],previous.rating??'all')),
-  field('Genre',select('genre',[['all','Alle genres'],['unknown','Genre onbekend'],...genres.map(([k,g])=>['genre:'+k,g])],previous.genre??'all')),
-  field('Releasejaar',select('year',[['all','Alle jaren'],['unknown','Jaar onbekend'],...years.map(y=>[String(y),String(y)])],previous.year??'all')),
-  field('Collectie',select('collection',[['all','Alle collecties'],...collectionOptions(data)],previous.collection??'all')),
-  field('Geregistreerd via',select('service',serviceFilterOptions(data),previous.service??'all')),
-  h('label',{class:'check'},h('input',{name:'favorite',type:'checkbox',checked:!!previous.favorite}),'Alleen favoriete series'),
-  h('label',{class:'check'},h('input',{name:'removed',type:'checkbox',checked:!!previous.removed}),'Verwijderde series'),
-  button('Seriefilters wissen',()=>{filters.reset();for(const k of ['status','priority','rating','genre','year','collection','service'])filters.elements[k].value='all';filters.elements.query.value='';filters.elements.sort.value='title';filters.elements.favorite.checked=false;filters.elements.removed.checked=false;seriesPage=0;render();},'btn btn-ghost'));
- const facetLabels=new Map(['status','priority','rating','genre','year','collection','service'].map(name=>[name,[...filters.elements[name].options].map(o=>[o.value,o.textContent])]));
- const render=()=>{
-  const v=formValues(filters),d=ctx.data,seriesIndex=seriesProjectionIndex(d),criteria={...v,favorite:!!v.favorite,removed:!!v.removed},rows=listMedia(d,criteria,'series'),facets=mediaFacets(d,criteria,'series');
-  for(const [name,labels] of facetLabels)for(const [i,[value,label]] of labels.entries())filters.elements[name].options[i].textContent=label+' ('+(facets[name].get(value)??0)+')';
-  seriesPage=clampPage(seriesPage,rows.length);list.dataset.page=String(seriesPage);
-  list.replaceChildren(h('p',{class:'hint',role:'status'},rows.length+' series'),...(rows.length?pageRows(rows,seriesPage).map(t=>{
-   const p=seriesIndex.progress(t.id);
-   return h('button',{type:'button',class:'film-row',dataset:{seriesId:t.id},onClick:()=>open(t.id)},
-    h('span',{class:'film-poster-placeholder','aria-hidden':'true'},'▣'),h('span',{class:'film-row-main'},h('strong',{},t.title),h('span',{class:'hint'},p.conflict?'Historisch conflict':STATUS_LABELS[t.status]+' · '+p.watchedKnown+'/'+p.knownAired+' bekende verschenen afleveringen')),h('span',{class:'film-row-end'},t.favorite?h('span',{'aria-label':'Favoriet'},'★'):null));
-  }):[h('p',{class:'hint'},'Geen series gevonden.')]),pager(rows.length,seriesPage,n=>{seriesPage=n;render();list.scrollTop=0;list.focus();}));
- };
- filters.addEventListener('submit',e=>e.preventDefault());filters.addEventListener('input',e=>{if(e.target.name==='query'){seriesPage=0;render();}});filters.addEventListener('change',e=>{if(e.target.name!=='query'){seriesPage=0;render();}});render();
- return {node:card('Series',add,filters,list),selectCollection:id=>{filters.elements.collection.value=id;seriesPage=0;render();}};
 }
 function renderSeriesDetail(t,ctx,close){
  const d=ctx.data,p=seriesProgress(d,t.id),seasons=d.seasons.filter(s=>s.titleId===t.id).sort((a,b)=>a.number-b.number),episodes=seriesEpisodes(d,t.id),day=localDay();
